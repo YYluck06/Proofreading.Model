@@ -5,6 +5,7 @@ Streamlit dashboard and an edge deployment target.
 
 [![CI](https://github.com/YYluck06/Proofreading.Model/actions/workflows/ci.yml/badge.svg)](https://github.com/YYluck06/Proofreading.Model/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[Sponsored by ForZTN NOC](https://sponsorship.forztn.com/github.com/YYluck06/Proofreading.Model)
 
 > **Decision support only.** This project summarises structured screening evidence. It is not a
 > validated psychometric instrument, it does not diagnose anyone, and no decision about a young
