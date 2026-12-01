@@ -2,7 +2,7 @@
 # Dashboard image. The scoring engine and the configuration are copied in as-is,
 # so the container runs exactly the code the tests cover.
 
-FROM python:3.12-slim AS base
+FROM python:3.15-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
