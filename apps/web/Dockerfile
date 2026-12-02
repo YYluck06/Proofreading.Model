@@ -14,6 +14,7 @@ COPY apps/web/tsconfig.engine.json apps/web/tsconfig.engine.json
 COPY apps/web/next.config.mjs apps/web/next.config.mjs
 COPY apps/web/app apps/web/app
 COPY apps/web/components apps/web/components
+COPY apps/web/lib apps/web/lib
 COPY apps/worker/src apps/worker/src
 
 RUN cd apps/web \

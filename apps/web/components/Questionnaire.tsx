@@ -1,6 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+
+import {
+  UI,
+  itemTitle,
+  optionLabel,
+  scaleLabel,
+  sectionDescription,
+  sectionTitle,
+  type Locale,
+} from "@/lib/i18n";
 
 /* ---------- shapes of the generated configuration ---------- */
 
@@ -89,24 +99,51 @@ interface Evaluation {
 type Answer = { options?: string[]; scale?: number };
 type AnswerMap = Record<string, Answer>;
 
-const LEVEL_TEXT: Record<string, string> = {
-  insufficient: "Not enough information",
-  green: "Low",
-  blue: "Watch",
-  yellow: "Elevated",
-  red: "High",
+const LEVEL_TEXT: Record<string, { en: string; zh: string }> = {
+  insufficient: { en: "Not enough information", zh: "信息不足" },
+  green: { en: "Low", zh: "低风险" },
+  blue: { en: "Watch", zh: "需关注" },
+  yellow: { en: "Elevated", zh: "中高风险" },
+  red: { en: "High", zh: "高风险" },
 };
+
+const STUDENT_TYPES = ["in_school", "dropped_out", "migrant", "left_behind"] as const;
 
 function flatten(items: ItemDef[]): ItemDef[] {
   return items.flatMap((item) => (item.type === "group" ? flatten(item.subquestions ?? []) : [item]));
 }
 
+function newCaseId(): string {
+  const now = new Date();
+  const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
+    now.getDate(),
+  ).padStart(2, "0")}`;
+  return `CASE-${stamp}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
 export default function Questionnaire({ config }: { config: QuestionnaireConfig }) {
+  const [locale, setLocale] = useState<Locale>("zh");
+  const [tab, setTab] = useState<"collect" | "explain" | "audit">("collect");
   const [answers, setAnswers] = useState<AnswerMap>({});
   const [result, setResult] = useState<Evaluation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [caseId, setCaseId] = useState<string>(() => newCaseId());
   const [role, setRole] = useState<string>(config.default_role ?? "");
+  const [studentType, setStudentType] = useState<string>("in_school");
+  const [open, setOpen] = useState<Record<string, boolean>>({ A: true });
+
+  const t = UI[locale];
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("cockpit.locale");
+    if (saved === "en" || saved === "zh") setLocale(saved);
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem("cockpit.locale", locale);
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+  }, [locale]);
 
   const items = useMemo(() => config.sections.flatMap((s) => flatten(s.items)), [config]);
   const answered = useMemo(
@@ -123,8 +160,7 @@ export default function Questionnaire({ config }: { config: QuestionnaireConfig 
     setAnswers((prev) => {
       const next = { ...prev };
       const merged = { ...next[key], ...patch };
-      const empty =
-        (!merged.options || merged.options.length === 0) && merged.scale === undefined;
+      const empty = (!merged.options || merged.options.length === 0) && merged.scale === undefined;
       if (empty) delete next[key];
       else next[key] = merged;
       return next;
@@ -165,7 +201,7 @@ export default function Questionnaire({ config }: { config: QuestionnaireConfig 
         return;
       }
       setResult(payload as Evaluation);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      setTab("explain");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Network error");
     } finally {
@@ -175,11 +211,17 @@ export default function Questionnaire({ config }: { config: QuestionnaireConfig 
 
   function download() {
     if (!result) return;
-    const blob = new Blob([JSON.stringify(result, null, 2)], { type: "application/json" });
+    const record = {
+      case_id: caseId,
+      student_type: studentType,
+      exported_at: new Date().toISOString(),
+      evaluation: result,
+    };
+    const blob = new Blob([JSON.stringify(record, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `screening-${result.eval_id}.json`;
+    link.download = `${caseId}.json`;
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -188,7 +230,8 @@ export default function Questionnaire({ config }: { config: QuestionnaireConfig 
     setAnswers({});
     setResult(null);
     setError(null);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setCaseId(newCaseId());
+    setTab("collect");
   }
 
   function renderItem(item: ItemDef) {
@@ -197,14 +240,21 @@ export default function Questionnaire({ config }: { config: QuestionnaireConfig 
     const multi = item.type === "multi" || item.type === "hybrid_multi";
     const hasOptions = (item.options?.length ?? 0) > 0;
     const showScale = scaleActive(item);
+    const label = itemTitle(locale, item.key, item.title);
 
     return (
       <div className="item" key={item.key}>
-        <h3>{item.title}</h3>
-        {item.max_risk ? <p className="hint">Combined risk from this item is capped at {item.max_risk}.</p> : null}
+        <h3>{label}</h3>
+        {item.max_risk ? (
+          <p className="hint">
+            {locale === "zh"
+              ? `本条目风险合计上限 ${item.max_risk}`
+              : `Combined risk from this item is capped at ${item.max_risk}.`}
+          </p>
+        ) : null}
 
         {hasOptions ? (
-          <div className="options" role={multi ? "group" : "radiogroup"} aria-label={item.title}>
+          <div className="options" role={multi ? "group" : "radiogroup"} aria-label={label}>
             {(item.options ?? []).map((option) => {
               const isSelected = selected.includes(option.id);
               return (
@@ -215,7 +265,7 @@ export default function Questionnaire({ config }: { config: QuestionnaireConfig 
                     checked={isSelected}
                     onChange={() => toggleOption(item, option.id, multi)}
                   />
-                  <span>{option.label}</span>
+                  <span>{optionLabel(locale, option.id, option.label)}</span>
                 </label>
               );
             })}
@@ -225,7 +275,7 @@ export default function Questionnaire({ config }: { config: QuestionnaireConfig 
         {showScale && item.scale ? (
           <div className="scale">
             <span className="hint" style={{ margin: 0 }}>
-              {item.scale.label}
+              {scaleLabel(locale, item.key, item.scale.label)}
             </span>
             <input
               type="range"
@@ -233,7 +283,7 @@ export default function Questionnaire({ config }: { config: QuestionnaireConfig 
               max={5}
               step={1}
               value={answer.scale ?? 0}
-              aria-label={item.scale.label}
+              aria-label={scaleLabel(locale, item.key, item.scale.label)}
               onChange={(event) => update(item.key, { scale: Number(event.target.value) })}
             />
             <output>{answer.scale ?? 0}</output>
@@ -243,178 +293,282 @@ export default function Questionnaire({ config }: { config: QuestionnaireConfig 
     );
   }
 
-  if (result) {
-    const top = [...result.items].filter((i) => i.risk > 0).sort((a, b) => b.net - a.net).slice(0, 6);
-    return (
-      <main className="wrap">
-        <div className="masthead">
-          <div>
-            <h1>Screening summary</h1>
-            <p>
-              Evaluation <code>{result.eval_id}</code> · {new Date(result.generated_at).toLocaleString()} ·
-              engine {result.engine_version}
-            </p>
-          </div>
-          <span className="badge">{result.coverage.complete ? "Complete" : "Partial coverage"}</span>
-        </div>
-
-        <section className="result">
-          <span className={`level ${result.alert.id}`}>
-            {LEVEL_TEXT[result.alert.id] ?? result.alert.id}
-          </span>
-          <h2 style={{ marginTop: 14 }}>{result.alert.headline}</h2>
-          <p className="lead">{result.alert.label}</p>
-
-          <div className="metrics">
-            <div className="metric">
-              <div className="k">Net risk</div>
-              <div className="v">{result.scores.net_risk_score.toFixed(2)}</div>
-            </div>
-            <div className="metric">
-              <div className="k">Total risk</div>
-              <div className="v">{result.scores.total_risk.toFixed(2)}</div>
-            </div>
-            <div className="metric">
-              <div className="k">Protection</div>
-              <div className="v">{result.scores.effective_protection.toFixed(2)}</div>
-            </div>
-            <div className="metric">
-              <div className="k">Coverage</div>
-              <div className="v">{Math.round(result.coverage.ratio * 100)}%</div>
-            </div>
-          </div>
-
-          {result.hard_flags.length ? (
-            <div className="disclaimer" style={{ marginTop: 4 }}>
-              <strong>Hard flags</strong>
-              <ul style={{ margin: "8px 0 0", paddingLeft: 20 }}>
-                {result.hard_flags.map((flag) => (
-                  <li key={flag.key}>
-                    <strong>{flag.title}</strong> — {flag.reason}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          {result.alert.actions.length ? (
-            <>
-              <h3 style={{ fontSize: 15, marginBottom: 6 }}>Suggested next steps</h3>
-              <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14 }}>
-                {result.alert.actions.map((action) => (
-                  <li key={action}>{action}</li>
-                ))}
-              </ul>
-            </>
-          ) : null}
-
-          {top.length ? (
-            <>
-              <h3 style={{ fontSize: 15, margin: "20px 0 0" }}>Largest contributions</h3>
-              <table className="contrib">
-                <thead>
-                  <tr>
-                    <th>Item</th>
-                    <th>Section</th>
-                    <th style={{ textAlign: "right" }}>Risk</th>
-                    <th style={{ textAlign: "right" }}>Net</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {top.map((item) => (
-                    <tr key={item.key}>
-                      <td>{item.title}</td>
-                      <td>{item.section_title}</td>
-                      <td className="num">{item.risk.toFixed(2)}</td>
-                      <td className="num">{item.net.toFixed(2)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </>
-          ) : null}
-
-          <p className="footnote">{result.disclaimer}</p>
-
-          <div className="row">
-            <button className="primary" onClick={download}>
-              Download JSON
-            </button>
-            <button className="ghost" onClick={reset}>
-              Start a new screening
-            </button>
-            <button className="ghost" onClick={() => window.print()}>
-              Print
-            </button>
-          </div>
-        </section>
-      </main>
-    );
-  }
+  const top = result
+    ? [...result.items].filter((i) => i.risk > 0).sort((a, b) => b.net - a.net).slice(0, 8)
+    : [];
 
   return (
-    <main className="wrap">
-      <div className="masthead">
-        <div>
-          <h1>{config.title}</h1>
-          <p>{config.description}</p>
-        </div>
-        <span className="badge">v{config.questionnaire_version ?? "2.0"}</span>
-      </div>
-
-      <div className="disclaimer">{config.disclaimer}</div>
-
-      {config.roles && config.roles.length > 1 ? (
-        <div className="section" style={{ paddingBottom: 20 }}>
-          <h2>Respondent role</h2>
-          <div className="options" role="radiogroup" aria-label="Respondent role">
-            {config.roles.map((entry) => (
-              <label className={`opt${role === entry ? " selected" : ""}`} key={entry}>
-                <input type="radio" name="role" checked={role === entry} onChange={() => setRole(entry)} />
-                <span>{entry}</span>
-              </label>
-            ))}
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <span className="mark">◈</span>
+          <div>
+            <strong>{t.appTitle}</strong>
+            <small>{t.appSubtitle}</small>
           </div>
         </div>
-      ) : null}
-
-      {config.sections.map((section) => (
-        <section className="section" key={section.id}>
-          <h2>
-            {section.id} · {section.title}
-          </h2>
-          {section.items.map((item) =>
-            item.type === "group" ? (
-              <div key={item.key}>
-                <div className="item" style={{ paddingBottom: 4 }}>
-                  <h3 style={{ marginBottom: 2 }}>{item.title}</h3>
-                </div>
-                {(item.subquestions ?? []).map((sub) => renderItem({ ...sub, section_title: section.title }))}
-              </div>
-            ) : (
-              renderItem({ ...item, section_title: section.title })
-            ),
-          )}
-        </section>
-      ))}
-
-      {error ? (
-        <div className="disclaimer" style={{ borderColor: "var(--bad)" }}>
-          {error}
+        <div className="topmeta">
+          <span className="chip">{t.env}</span>
+          <span className="chip">v{config.engine_version ?? "2.0.0"}</span>
+          <span className="chip mono">{caseId}</span>
+          <button className="lang" onClick={() => setLocale(locale === "zh" ? "en" : "zh")} aria-label={t.language}>
+            {locale === "zh" ? "EN" : "中文"}
+          </button>
         </div>
-      ) : null}
+      </header>
 
-      <div className="subbar">
-        <span className="progress">
-          {answered} / {items.length} answered
-        </span>
-        <span className="bar">
-          <i style={{ width: `${ratio}%` }} />
-        </span>
-        <button className="primary" onClick={submit} disabled={busy || answered === 0}>
-          {busy ? "Scoring…" : "Score"}
-        </button>
+      <div className="body">
+        <aside className="sidebar">
+          <h2>{t.context}</h2>
+
+          <label className="field">
+            <span>{t.caseLabel}</span>
+            <input value={caseId} onChange={(event) => setCaseId(event.target.value)} />
+          </label>
+
+          <label className="field">
+            <span>{t.roleLabel}</span>
+            <select value={role} onChange={(event) => setRole(event.target.value)}>
+              {(config.roles ?? ["default"]).map((entry) => (
+                <option key={entry} value={entry}>
+                  {locale === "zh" ? (entry === "default" ? "专业人员" : entry) : entry}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="field">
+            <span>{t.studentLabel}</span>
+            <select value={studentType} onChange={(event) => setStudentType(event.target.value)}>
+              {STUDENT_TYPES.map((entry) => (
+                <option key={entry} value={entry}>
+                  {(t.studentTypes as Record<string, string>)[entry]}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="progressbox">
+            <div className="progresshead">
+              <span>
+                {answered} / {items.length} {t.answered}
+              </span>
+              <span>{ratio}%</span>
+            </div>
+            <div className="bar">
+              <i style={{ width: `${ratio}%` }} />
+            </div>
+          </div>
+
+          <button className="primary wide" onClick={submit} disabled={busy || answered === 0}>
+            {busy ? t.scoring : t.score}
+          </button>
+
+          {result ? (
+            <div className={`verdict ${result.alert.id}`}>
+              <span className="k">{t.level}</span>
+              <strong>{LEVEL_TEXT[result.alert.id]?.[locale] ?? result.alert.id}</strong>
+              <span className="v">
+                {t.netRisk} {result.scores.net_risk_score.toFixed(2)}
+              </span>
+            </div>
+          ) : null}
+
+          <p className="sidebar-note">{t.disclaimer}</p>
+        </aside>
+
+        <main className="main">
+          <nav className="tabs" role="tablist">
+            {(["collect", "explain", "audit"] as const).map((key) => (
+              <button
+                key={key}
+                role="tab"
+                aria-selected={tab === key}
+                className={tab === key ? "active" : ""}
+                onClick={() => setTab(key)}
+              >
+                {t.tabs[key]}
+              </button>
+            ))}
+          </nav>
+
+          {error ? <div className="alert error">{error}</div> : null}
+
+          {tab === "collect" ? (
+            <div className="panel">
+              {config.sections.map((section) => {
+                const isOpen = open[section.id] ?? false;
+                return (
+                  <section className={`group${isOpen ? " open" : ""}`} key={section.id}>
+                    <button
+                      className="grouphead"
+                      onClick={() => setOpen((prev) => ({ ...prev, [section.id]: !isOpen }))}
+                      aria-expanded={isOpen}
+                    >
+                      <span className="letter">{section.id}</span>
+                      <span className="gtitle">
+                        {sectionTitle(locale, section.id, section.title)}
+                        <small>{sectionDescription(locale, section.id, section.description)}</small>
+                      </span>
+                      <span className="chev">{isOpen ? "−" : "+"}</span>
+                    </button>
+                    {isOpen ? (
+                      <div className="groupbody">
+                        {section.items.map((item) =>
+                          item.type === "group" ? (
+                            <div key={item.key}>
+                              <div className="item">
+                                <h3>{itemTitle(locale, item.key, item.title)}</h3>
+                              </div>
+                              {(item.subquestions ?? []).map((sub) =>
+                                renderItem({ ...sub, section_title: section.title }),
+                              )}
+                            </div>
+                          ) : (
+                            renderItem({ ...item, section_title: section.title })
+                          ),
+                        )}
+                      </div>
+                    ) : null}
+                  </section>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {tab === "explain" ? (
+            <div className="panel">
+              {!result ? (
+                <div className="alert info">{t.emptyExplain}</div>
+              ) : (
+                <>
+                  <div className={`banner ${result.alert.id}`}>
+                    <strong>{result.alert.headline}</strong>
+                    <span>{result.alert.label}</span>
+                  </div>
+
+                  <div className="metrics">
+                    <div className="metric">
+                      <div className="k">{t.netRisk}</div>
+                      <div className="v">{result.scores.net_risk_score.toFixed(2)}</div>
+                    </div>
+                    <div className="metric">
+                      <div className="k">{t.totalRisk}</div>
+                      <div className="v">{result.scores.total_risk.toFixed(2)}</div>
+                    </div>
+                    <div className="metric">
+                      <div className="k">{t.protection}</div>
+                      <div className="v">{result.scores.effective_protection.toFixed(2)}</div>
+                    </div>
+                    <div className="metric">
+                      <div className="k">{t.coverage}</div>
+                      <div className="v">{Math.round(result.coverage.ratio * 100)}%</div>
+                    </div>
+                  </div>
+
+                  <ul className="rules">
+                    <li>{t.ruleRisk}</li>
+                    <li>{t.ruleNeutral}</li>
+                    <li>{t.ruleProtection}</li>
+                    <li>{t.ruleCoverage}</li>
+                  </ul>
+
+                  {result.hard_flags.length ? (
+                    <div className="alert error">
+                      <strong>{t.hardFlags}</strong>
+                      <ul>
+                        {result.hard_flags.map((flag) => (
+                          <li key={flag.key}>
+                            <strong>{flag.title}</strong> — {flag.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  {result.alert.actions.length ? (
+                    <>
+                      <h3 className="sub">{t.actions}</h3>
+                      <ul className="actions">
+                        {result.alert.actions.map((action) => (
+                          <li key={action}>{action}</li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : null}
+
+                  {top.length ? (
+                    <>
+                      <h3 className="sub">{t.contributions}</h3>
+                      <table className="contrib">
+                        <thead>
+                          <tr>
+                            <th>{t.item}</th>
+                            <th>{t.section}</th>
+                            <th className="num">{t.risk}</th>
+                            <th className="num">{t.net}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {top.map((item) => (
+                            <tr key={item.key}>
+                              <td>{itemTitle(locale, item.key, item.title)}</td>
+                              <td>{item.section_title}</td>
+                              <td className="num">{item.risk.toFixed(2)}</td>
+                              <td className="num">{item.net.toFixed(2)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : null}
+
+          {tab === "audit" ? (
+            <div className="panel">
+              {!result ? (
+                <div className="alert info">{t.emptyAudit}</div>
+              ) : (
+                <>
+                  <dl className="audit">
+                    <dt>{t.caseLabel}</dt>
+                    <dd className="mono">{caseId}</dd>
+                    <dt>eval_id</dt>
+                    <dd className="mono">{result.eval_id}</dd>
+                    <dt>{t.roleLabel}</dt>
+                    <dd>{result.role}</dd>
+                    <dt>{t.studentLabel}</dt>
+                    <dd>{t.studentTypes[studentType as (typeof STUDENT_TYPES)[number]] ?? studentType}</dd>
+                    <dt>engine</dt>
+                    <dd className="mono">
+                      v{result.engine_version} · questionnaire v{result.questionnaire_version}
+                    </dd>
+                    <dt>generated_at</dt>
+                    <dd className="mono">{new Date(result.generated_at).toISOString()}</dd>
+                  </dl>
+                  <p className="hint">{t.exportNote}</p>
+                  <div className="row">
+                    <button className="primary" onClick={download}>
+                      {t.download}
+                    </button>
+                    <button className="ghost" onClick={() => window.print()}>
+                      {t.print}
+                    </button>
+                    <button className="ghost" onClick={reset}>
+                      {t.reset}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : null}
+        </main>
       </div>
-    </main>
+
+      <footer className="footer">{t.disclaimer}</footer>
+    </div>
   );
 }
