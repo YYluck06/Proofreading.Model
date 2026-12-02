@@ -1,0 +1,21 @@
+{
+  "name": "proofreading-risk-server",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Node/Hono server for the youth risk & protection screening engine: same API as the Worker, plus static UI, rate limiting and optional basic auth.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/server/src/index.js",
+    "dev": "tsc -p tsconfig.json && node dist/server/src/index.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.14.4",
+    "hono": "^4.7.11"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.29",
+    "typescript": "^5.8.3"
+  }
+}
